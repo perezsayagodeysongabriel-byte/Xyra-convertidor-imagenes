@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convertidor de imágenes – Auto Tires</title>
+<style>
+:root{--negro:#14161A;--gris:#4A4F58;--gris-claro:#C9CDD4;--fondo:#F3F4F6;--amarillo:#FFE600;--blanco:#FFFFFF}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fondo);color:var(--negro);font-family:"Barlow","Segoe UI",system-ui,-apple-system,Arial,sans-serif;font-size:16px;line-height:1.45}
+header{background:var(--negro);color:var(--blanco);padding:28px 24px 32px}
+.wrap{max-width:1100px;margin:0 auto}
+h1{margin:0 0 6px;font-size:clamp(28px,4vw,40px);line-height:1.05;text-transform:uppercase;letter-spacing:.01em}
+header p{margin:0;color:var(--gris-claro);max-width:70ch}
+header .tag{display:inline-block;margin-bottom:10px;color:var(--amarillo);font-weight:700;letter-spacing:.16em;font-size:14px}
+main{padding:24px 24px 64px}
+.card{background:var(--blanco);border-radius:10px;border-top:5px solid var(--amarillo);padding:20px;margin-bottom:20px}
+h2{margin:0 0 14px;font-size:20px;text-transform:uppercase;letter-spacing:.03em}
+.ajustes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+label.campo{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+select,input[type=text],input[type=color]{min-height:44px;border:2px solid var(--gris-claro);border-radius:6px;background:#fff;color:var(--negro);font:inherit;font-weight:500;padding:0 10px;width:100%}
+input[type=color]{padding:4px;cursor:pointer}
+input[type=range]{width:100%;min-height:44px;accent-color:var(--negro)}
+.valor{font-weight:800}
+button,.boton{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border:2px solid var(--negro);border-radius:6px;background:#fff;color:var(--negro);font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
+button.principal{background:var(--amarillo)}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid #6B7280;outline-offset:2px}
+#zona{border:3px dashed var(--gris-claro);border-radius:10px;background:var(--blanco);padding:36px 20px;text-align:center;cursor:pointer;transition:background .15s,border-color .15s}
+#zona.sobre{background:#FFFBCC;border-color:var(--negro)}
+#zona strong{display:block;font-size:20px;margin-bottom:6px}
+#zona span{color:var(--gris)}
+#archivo{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.barra{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:22px 0 14px}
+#estado{font-weight:700}
+#lista{display:grid;gap:14px}
+.fila{background:var(--blanco);border-radius:10px;box-shadow:0 1px 3px rgba(20,22,26,.14);display:grid;grid-template-columns:150px minmax(0,1fr);overflow:hidden}
+.mini{background:#F3F4F6;display:flex;align-items:center;justify-content:center;min-height:150px}
+.mini img{width:100%;height:100%;max-height:200px;object-fit:contain;display:block;background:#fff}
+.cuerpo{padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.nombre-fila{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:10px}
+.meta{font-size:14px;color:var(--gris)}
+.ruta{font-size:14px;font-weight:700;word-break:break-all}
+.aviso{font-size:14px;color:#8A5A00;font-weight:600}
+.error{font-size:15px;color:#B42318;font-weight:600}
+.acciones{display:flex;flex-wrap:wrap;gap:8px}
+.acciones button{min-height:40px;padding:0 14px;font-size:15px}
+.ayuda{font-size:14px;color:var(--gris);margin:12px 0 0}
+@media (max-width:640px){.fila{grid-template-columns:minmax(0,1fr)}.mini{min-height:140px}.nombre-fila{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<span class="tag">HERRAMIENTA INTERNA</span>
+<h1>Convertidor de imágenes</h1>
+<p>Convierte tus fotos a JPG, ponles el nombre que usa la página y descárgalas listas. Funciona en tu navegador: las imágenes no se suben a ningún sitio.</p>
+</div></header>
+
+<main><div class="wrap">
+
+<section class="card" aria-labelledby="t-ajustes">
+<h2 id="t-ajustes">1. Ajustes</h2>
+<div class="ajustes">
+<label class="campo">Calidad del JPG: <span class="valor" id="v-calidad">85</span>
+<input type="range" id="calidad" min="50" max="100" value="85"></label>
+<label class="campo">Tamaño máximo (lado más largo)
+<select id="maximo">
+<option value="0">Original (sin reducir)</option>
+<option value="800">800 px</option>
+<option value="1000">1000 px</option>
+<option value="1200" selected>1200 px</option>
+<option value="1600">1600 px</option>
+<option value="2000">2000 px</option>
+</select></label>
+<label class="campo">Recorte
+<select id="recorte">
+<option value="orig" selected>Sin recortar</option>
+<option value="1">Cuadrado 1:1 (galería)</option>
+<option value="1.3333">Horizontal 4:3 (tarjetas)</option>
+</select></label>
+<label class="campo">Fondo para imágenes transparentes
+<input type="color" id="fondo" value="#ffffff"></label>
+</div>
+<p class="ayuda">Los JPG no admiten transparencia, por eso los fondos transparentes (PNG, WebP, SVG) se rellenan con el color de arriba.</p>
+</section>
+
+<section aria-labelledby="t-subir">
+<h2 id="t-subir" style="margin-bottom:12px">2. Agrega tus imágenes</h2>
+<div id="zona" tabindex="0" role="button" aria-label="Elegir imágenes o arrastrarlas aquí">
+<strong>Arrastra aquí tus imágenes, o haz clic para elegirlas</strong>
+<span>También puedes pegar una imagen con Ctrl+V. Acepta JPG, PNG, WebP, AVIF, GIF, BMP, SVG y archivos sin extensión.</span>
+<input type="file" id="archivo" multiple>
+</div>
+</section>
+
+<section aria-labelledby="t-lista">
+<div class="barra">
+<h2 id="t-lista" style="margin:0">3. Nombres y descarga</h2>
+<div class="acciones">
+<button type="button" id="limpiar" disabled>Quitar todas</button>
+<button type="button" class="principal" id="zip" disabled>Descargar todo (.zip)</button>
+</div>
+</div>
+<p id="estado" role="status" aria-live="polite">Aún no has agregado imágenes.</p>
+<div id="lista"></div>
+<p class="ayuda" id="ayuda-zip" hidden>El .zip guarda cada imagen dentro de su carpeta (por ejemplo <b>img/moteros/cascos.jpg</b>). Descomprímelo dentro de la carpeta <b>autotires-web</b> y acepta reemplazar si ya existe.</p>
+</section>
+
+</div></main>
+
+<script>
+(function () {
+  'use strict';
+  // ===== Nombres que usa la página (nombre → carpeta) =====
+  var PRESETS = [
+    { grupo: 'Moteros', carpeta: 'img/moteros', nombres: ['llantas-michelin','llantas-pirelli','llantas-cst','cascos','viseras','chaquetas-ropa','guantes','botas','protecciones-rodilla','impermeables','intercomunicadores','bases-parrillas','posapies','accesorios-moto','frenos-moto','kit-arrastre','shampoo-moto'] },
+    { grupo: 'Galería de la página principal', carpeta: 'img', nombres: ['galeria-1','galeria-2','galeria-3','galeria-4'] },
+    { grupo: 'Banner de la portada', carpeta: 'img', nombres: ['banner-fachada'] }
+  ];
+  var CARPETAS = [['img/moteros','img/moteros/ (Moteros)'],['img','img/ (general, catálogo, galería)'],['','Sin carpeta']];
+
+  var $ = function (s) { return document.querySelector(s); };
+  var items = [], uid = 0, temporizador = null;
+  var cfg = { calidad: .85, maximo: 1200, recorte: 'orig', fondo: '#ffffff' };
+
+  function kb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function limpiar(t) {
+    return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/\.(jpe?g|png|webp|avif|gif|bmp|svg|heic|heif|tiff?)$/i, '')
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'imagen';
+  }
+  function detectar(buf) {
+    var b = new Uint8Array(buf), t = function (a, o) { return String.fromCharCode.apply(null, Array.prototype.slice.call(b, o, o + a)); };
+    if (b[0] === 0xFF && b[1] === 0xD8) return 'JPG';
+    if (t(4, 1) === 'PNG') return 'PNG';
+    if (t(3, 0) === 'GIF') return 'GIF';
+    if (t(2, 0) === 'BM') return 'BMP';
+    if (t(4, 0) === 'RIFF' && t(4, 8) === 'WEBP') return 'WEBP';
+    if (t(4, 4) === 'ftyp') { var m = t(4, 8); return /^(avif|avis)$/.test(m) ? 'AVIF' : /^(heic|heix|hevc|mif1|msf1)$/.test(m) ? 'HEIC' : 'DESCONOCIDO'; }
+    return null;
+  }
+  function formatoDe(item) {
+    var f = item.file; if (item.formato) return item.formato;
+    var m = (f.type || '').split('/')[1];
+    if (m) return m.replace('svg+xml', 'svg').replace('jpeg', 'jpg').toUpperCase();
+    var e = (f.name.match(/\.([A-Za-z0-9]+)$/) || [])[1];
+    return e ? e.toUpperCase() : 'DESCONOCIDO';
+  }
+
+  // ===== Ajustes =====
+  function leerAjustes() {
+    cfg.calidad = $('#calidad').value / 100; $('#v-calidad').textContent = $('#calidad').value;
+    cfg.maximo = +$('#maximo').value; cfg.recorte = $('#recorte').value; cfg.fondo = $('#fondo').value;
+  }
+  ['#calidad', '#maximo', '#recorte', '#fondo'].forEach(function (s) {
+    $(s).addEventListener('input', function () {
+      leerAjustes(); clearTimeout(temporizador);
+      temporizador = setTimeout(function () { items.forEach(procesar); }, 200);
+    });
+  });
+  leerAjustes();
+
+  // ===== Carga y conversión =====
+  function cargar(item) {
+    return new Promise(function (ok) {
+      var url = URL.createObjectURL(item.file), im = new Image();
+      im.onload = function () {
+        item.img = im; item.w = im.naturalWidth || 1000; item.h = im.naturalHeight || 1000; item.fuente = url; ok(true);
+      };
+      im.onerror = function () { URL.revokeObjectURL(url); item.error = 'El navegador no reconoce este formato (por ejemplo HEIC o RAW). Conviértela primero a PNG o JPG y vuelve a intentarlo.'; ok(false); };
+      im.src = url;
+    });
+  }
+  function procesar(item) {
+    if (!item.img) return Promise.resolve();
+    var sw = item.w, sh = item.h, sx = 0, sy = 0;
+    if (cfg.recorte !== 'orig') {
+      var ar = parseFloat(cfg.recorte);
+      if (sw / sh > ar) { var nw = Math.round(sh * ar); sx = Math.round((sw - nw) / 2); sw = nw; }
+      else { var nh = Math.round(sw / ar); sy = Math.round((sh - nh) / 2); sh = nh; }
+    }
+    var esc = 1;
+    if (cfg.maximo && Math.max(sw, sh) > cfg.maximo) esc = cfg.maximo / Math.max(sw, sh);
+    var dw = Math.max(1, Math.round(sw * esc)), dh = Math.max(1, Math.round(sh * esc));
+    var c = document.createElement('canvas'); c.width = dw; c.height = dh;
+    var g = c.getContext('2d'); g.fillStyle = cfg.fondo; g.fillRect(0, 0, dw, dh);
+    g.imageSmoothingQuality = 'high'; g.drawImage(item.img, sx, sy, sw, sh, 0, 0, dw, dh);
+    return new Promise(function (ok) {
+      c.toBlob(function (b) {
+        if (!b) { item.error = 'No se pudo convertir esta imagen.'; }
+        else { if (item.url) URL.revokeObjectURL(item.url); item.blob = b; item.url = URL.createObjectURL(b); item.ow = dw; item.oh = dh; }
+        pintarFila(item); resumen(); ok();
+      }, 'image/jpeg', cfg.calidad);
+    });
+  }
+
+  // ===== Interfaz =====
+  function rutaBase(item) { return (item.carpeta ? item.carpeta + '/' : '') + limpiar(item.nombre); }
+  function rutaFinal(item) {
+    var usados = {}, res = null;
+    items.forEach(function (it) {
+      if (it.error || !it.blob) return;
+      var base = rutaBase(it), r = base + '.jpg', n = 2;
+      while (usados[r]) { r = base + '-' + n + '.jpg'; n++; }
+      usados[r] = true; if (it === item) res = r;
+    });
+    return res || (rutaBase(item) + '.jpg');
+  }
+  function crearFila(item) {
+    var li = document.createElement('div'); li.className = 'fila'; item.fila = li;
+    var opts = '<option value="">Elegir nombre de la página…</option>' + PRESETS.map(function (p) {
+      return '<optgroup label="' + p.grupo + '">' + p.nombres.map(function (n) { return '<option value="' + p.carpeta + '|' + n + '">' + n + '</option>'; }).join('') + '</optgroup>';
+    }).join('');
+    var carp = CARPETAS.map(function (c) { return '<option value="' + c[0] + '">' + c[1] + '</option>'; }).join('');
+    li.innerHTML =
+      '<div class="mini"><img alt=""></div>' +
+      '<div class="cuerpo">' +
+        '<div class="meta"></div>' +
+        '<div class="nombre-fila">' +
+          '<label class="campo">Nombre del archivo<input type="text" class="f-nombre" autocomplete="off" spellcheck="false"></label>' +
+          '<label class="campo">Nombre de la página<select class="f-preset">' + opts + '</select></label>' +
+        '</div>' +
+        '<label class="campo">Carpeta<select class="f-carpeta">' + carp + '</select></label>' +
+        '<div class="ruta"></div><div class="aviso"></div><div class="error"></div>' +
+        '<div class="acciones"><button type="button" class="f-bajar">Descargar JPG</button><button type="button" class="f-quitar">Quitar</button></div>' +
+      '</div>';
+    var q = function (s) { return li.querySelector(s); };
+    q('.f-nombre').value = item.nombre; q('.f-carpeta').value = item.carpeta;
+    q('.f-nombre').addEventListener('input', function () { item.nombre = this.value; q('.f-preset').value = ''; pintarFila(item); refrescarRutas(); });
+    q('.f-nombre').addEventListener('blur', function () { this.value = limpiar(this.value); item.nombre = this.value; refrescarRutas(); });
+    q('.f-carpeta').addEventListener('change', function () { item.carpeta = this.value; q('.f-preset').value = ''; refrescarRutas(); });
+    q('.f-preset').addEventListener('change', function () {
+      if (!this.value) return; var p = this.value.split('|');
+      item.carpeta = p[0]; item.nombre = p[1]; q('.f-carpeta').value = p[0]; q('.f-nombre').value = p[1]; refrescarRutas();
+    });
+    q('.f-bajar').addEventListener('click', function () { descargar(item); });
+    q('.f-quitar').addEventListener('click', function () { quitar(item); });
+    $('#lista').appendChild(li);
+  }
+  function pintarFila(item) {
+    var li = item.fila; if (!li) return; var q = function (s) { return li.querySelector(s); };
+    if (item.error) {
+      q('.error').textContent = item.error; q('.f-bajar').disabled = true; q('.meta').textContent = item.file.name + ' · ' + kb(item.file.size);
+      q('.mini img').removeAttribute('src'); q('.ruta').textContent = ''; q('.aviso').textContent = ''; return;
+    }
+    q('.error').textContent = '';
+    if (item.url) q('.mini img').src = item.url;
+    if (item.blob) {
+      q('.meta').textContent = 'Original: ' + formatoDe(item) + ' · ' + item.w + '×' + item.h + ' · ' + kb(item.file.size) +
+        '  →  JPG: ' + item.ow + '×' + item.oh + ' · ' + kb(item.blob.size);
+    } else { q('.meta').textContent = 'Convirtiendo…'; }
+    q('.f-bajar').disabled = !item.blob;
+    var r = rutaFinal(item); q('.ruta').textContent = 'Se guardará como: ' + r;
+    q('.aviso').textContent = (r !== rutaBase(item) + '.jpg') ? 'Ese nombre ya está en la lista, se guardará con un número al final.' : '';
+  }
+  function refrescarRutas() { items.forEach(pintarFila); }
+  function resumen() {
+    var ok = items.filter(function (i) { return i.blob && !i.error; }).length;
+    var tot = items.length, fallos = items.filter(function (i) { return i.error; }).length;
+    $('#estado').textContent = !tot ? 'Aún no has agregado imágenes.' :
+      ok + ' de ' + tot + ' imagen' + (tot === 1 ? '' : 'es') + ' lista' + (ok === 1 ? '' : 's') + (fallos ? ' · ' + fallos + ' con problema' : '') + '.';
+    $('#zip').disabled = ok === 0; $('#limpiar').disabled = tot === 0; $('#ayuda-zip').hidden = ok === 0;
+  }
+  function quitar(item) {
+    if (item.url) URL.revokeObjectURL(item.url); if (item.fuente) URL.revokeObjectURL(item.fuente);
+    items.splice(items.indexOf(item), 1); item.fila.remove(); refrescarRutas(); resumen();
+  }
+  function agregar(files) {
+    Array.prototype.forEach.call(files, function (f) {
+      var item = { id: ++uid, file: f, nombre: limpiar(f.name), carpeta: 'img', error: null };
+      items.push(item); crearFila(item); pintarFila(item);
+      f.slice(0, 16).arrayBuffer().then(function (b) { item.formato = detectar(b); pintarFila(item); });
+      cargar(item).then(function (ok) { if (ok) return procesar(item); pintarFila(item); resumen(); });
+    });
+    resumen();
+  }
+
+  // ===== Descargas =====
+  function bajarBlob(blob, nombre) {
+    var a = document.createElement('a'), u = URL.createObjectURL(blob); a.href = u; a.download = nombre;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 4000);
+  }
+  function descargar(item) { if (item.blob) bajarBlob(item.blob, rutaFinal(item).split('/').pop()); }
+
+  // ZIP sin compresión (los JPG ya vienen comprimidos), sin librerías externas
+  var TABLA = (function () { var t = [], c, n, k; for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(b) { var c = 0xFFFFFFFF; for (var i = 0; i < b.length; i++) c = TABLA[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  function crearZip(archivos) {
+    var enc = new TextEncoder(), partes = [], central = [], offset = 0, d = new Date();
+    var hora = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    var fecha = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    archivos.forEach(function (a) {
+      var nom = enc.encode(a.nombre), crc = crc32(a.datos), len = a.datos.length;
+      var h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+      h.setUint16(10, hora, true); h.setUint16(12, fecha, true); h.setUint32(14, crc, true); h.setUint32(18, len, true); h.setUint32(22, len, true); h.setUint16(26, nom.length, true); h.setUint16(28, 0, true);
+      partes.push(new Uint8Array(h.buffer), nom, a.datos);
+      var e = new DataView(new ArrayBuffer(46)); e.setUint32(0, 0x02014b50, true); e.setUint16(4, 20, true); e.setUint16(6, 20, true); e.setUint16(8, 0x0800, true); e.setUint16(10, 0, true);
+      e.setUint16(12, hora, true); e.setUint16(14, fecha, true); e.setUint32(16, crc, true); e.setUint32(20, len, true); e.setUint32(24, len, true); e.setUint16(28, nom.length, true);
+      e.setUint32(42, offset, true); central.push(new Uint8Array(e.buffer), nom);
+      offset += 30 + nom.length + len;
+    });
+    var tam = central.reduce(function (s, x) { return s + x.length; }, 0);
+    var f = new DataView(new ArrayBuffer(22)); f.setUint32(0, 0x06054b50, true); f.setUint16(8, archivos.length, true); f.setUint16(10, archivos.length, true); f.setUint32(12, tam, true); f.setUint32(16, offset, true);
+    return new Blob(partes.concat(central, [new Uint8Array(f.buffer)]), { type: 'application/zip' });
+  }
+  $('#zip').addEventListener('click', function () {
+    var listos = items.filter(function (i) { return i.blob && !i.error; });
+    Promise.all(listos.map(function (i) { return i.blob.arrayBuffer().then(function (b) { return { nombre: rutaFinal(i), datos: new Uint8Array(b) }; }); }))
+      .then(function (arch) { bajarBlob(crearZip(arch), 'imagenes-autotires.zip'); });
+  });
+  $('#limpiar').addEventListener('click', function () { items.slice().forEach(quitar); });
+
+  // ===== Entrada de archivos =====
+  var zona = $('#zona'), input = $('#archivo');
+  zona.addEventListener('click', function () { input.click(); });
+  zona.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+  input.addEventListener('change', function () { agregar(input.files); input.value = ''; });
+  ['dragenter', 'dragover'].forEach(function (ev) { zona.addEventListener(ev, function (e) { e.preventDefault(); zona.classList.add('sobre'); }); });
+  ['dragleave', 'drop'].forEach(function (ev) { zona.addEventListener(ev, function (e) { e.preventDefault(); zona.classList.remove('sobre'); }); });
+  zona.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files.length) agregar(e.dataTransfer.files); });
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
+  document.addEventListener('paste', function (e) {
+    var fs = []; Array.prototype.forEach.call((e.clipboardData && e.clipboardData.items) || [], function (it) { if (it.kind === 'file') { var f = it.getAsFile(); if (f) fs.push(f); } });
+    if (fs.length) agregar(fs);
+  });
+})();
+</script>
+</body>
+</html>
