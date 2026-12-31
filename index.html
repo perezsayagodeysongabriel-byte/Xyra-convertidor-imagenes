@@ -41,60 +41,282 @@ td{border:1px solid var(--ln);padding:4px 8px;white-space:nowrap}
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 let hojas=[],nombre="tabla",turno=0;
 const dl=typeof window.claude?.use==="function"?window.claude.use("downloads"):Promise.resolve(undefined);
 
-function filas(items){
-  const lineas=[];
-  items.filter(i=>i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5],w:i.width,h:i.height||10}))
-  .sort((a,b)=>b.y-a.y||a.x-b.x).forEach(i=>{
-    const l=lineas[lineas.length-1];
-    if(l&&Math.abs(l.y-i.y)<i.h*.5)l.c.push(i);else lineas.push({y:i.y,c:[i]});
+// ---- núcleo: tablas, líneas, rellenos y fuentes ----
+function mult(a,b){return [a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]]}
+
+function graficos(ol,O){
+  let m=[1,0,0,1,0,0],color=[0,0,0],path=[];
+  const pila=[],H=[],V=[],F=[];
+  const pt=(x,y)=>[m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]];
+  const seg=(a,b)=>{
+    if(Math.abs(a[1]-b[1])<1&&Math.abs(a[0]-b[0])>3)H.push({p:a[1],a:Math.min(a[0],b[0]),b:Math.max(a[0],b[0])});
+    else if(Math.abs(a[0]-b[0])<1&&Math.abs(a[1]-b[1])>3)V.push({p:a[0],a:Math.min(a[1],b[1]),b:Math.max(a[1],b[1])});
+  };
+  const pintar=(relleno,trazo)=>{
+    path.forEach(s=>{
+      const q=s.pts;
+      if(s.rect){
+        const xs=q.map(p=>p[0]),ys=q.map(p=>p[1]);
+        const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+        if(relleno&&(x1-x0<2.5||y1-y0<2.5)){ // línea dibujada como rectángulo delgado
+          if(y1-y0<2.5)seg([x0,(y0+y1)/2],[x1,(y0+y1)/2]);else seg([(x0+x1)/2,y0],[(x0+x1)/2,y1]);
+          return;
+        }
+        if(relleno&&Math.min(...color)<250)F.push({x0,x1,y0,y1,c:color});
+      }
+      if(trazo)for(let i=1;i<q.length;i++)seg(q[i-1],q[i]);
+    });
+    path=[];
+  };
+  ol.fnArray.forEach((fn,i)=>{
+    const a=ol.argsArray[i];
+    if(fn===O.save)pila.push([m,color]);
+    else if(fn===O.restore){if(pila.length)[m,color]=pila.pop()}
+    else if(fn===O.transform)m=mult(m,a);
+    else if(fn===O.paintFormXObjectBegin){pila.push([m,color]);if(a[0])m=mult(m,a[0])}
+    else if(fn===O.paintFormXObjectEnd){if(pila.length)[m,color]=pila.pop()}
+    else if(fn===O.setFillRGBColor)color=[a[0],a[1],a[2]];
+    else if(fn===O.constructPath){
+      const [ops,v]=a;let j=0,s=null;
+      ops.forEach(op=>{
+        if(op===O.rectangle){const [x,y,w,h]=v.slice(j,j+=4);path.push({rect:true,pts:[pt(x,y),pt(x+w,y),pt(x+w,y+h),pt(x,y+h),pt(x,y)]});s=null}
+        else if(op===O.moveTo){s={pts:[pt(v[j++],v[j++])]};path.push(s)}
+        else if(op===O.lineTo){const p=pt(v[j++],v[j++]);if(s)s.pts.push(p)}
+        else if(op===O.curveTo){j+=4;const p=pt(v[j++],v[j++]);if(s)s.pts.push(p)}
+        else if(op===O.curveTo2||op===O.curveTo3){j+=2;const p=pt(v[j++],v[j++]);if(s)s.pts.push(p)}
+        else if(op===O.closePath&&s)s.pts.push(s.pts[0]);
+      });
+    }
+    else if(fn===O.fill||fn===O.eoFill)pintar(true,false);
+    else if(fn===O.stroke||fn===O.closeStroke)pintar(false,true);
+    else if([O.fillStroke,O.eoFillStroke,O.closeFillStroke,O.closeEOFillStroke].includes(fn))pintar(true,true);
+    else if(fn===O.endPath)path=[];
   });
-  const celdas=lineas.map(l=>{
+  return {H,V,F};
+}
+
+function unicos(vals,tol=2.5){
+  const r=[];
+  [...vals].sort((a,b)=>a-b).forEach(v=>{if(!r.length||v-r[r.length-1]>tol)r.push(v)});
+  return r;
+}
+
+// Agrupa las líneas que se tocan: cada grupo con 2+ horizontales y 2+ verticales es una tabla
+function rejillas({H,V,F}){
+  // los bordes de los fondos de color también delimitan celdas
+  const h=[...H],v=[...V];
+  F.forEach(f=>{h.push({p:f.y0,a:f.x0,b:f.x1},{p:f.y1,a:f.x0,b:f.x1});v.push({p:f.x0,a:f.y0,b:f.y1},{p:f.x1,a:f.y0,b:f.y1})});
+  const padre=[...Array(h.length+v.length).keys()];
+  const raiz=i=>padre[i]===i?i:(padre[i]=raiz(padre[i]));
+  h.forEach((a,i)=>v.forEach((b,j)=>{
+    if(b.p>=a.a-3&&b.p<=a.b+3&&a.p>=b.a-3&&a.p<=b.b+3)padre[raiz(h.length+j)]=raiz(i);
+  }));
+  const g={};
+  h.forEach((s,i)=>(g[raiz(i)]??={h:[],v:[]}).h.push(s));
+  v.forEach((s,i)=>(g[raiz(h.length+i)]??={h:[],v:[]}).v.push(s));
+  return Object.values(g).map(t=>({...t,xs:unicos(t.v.map(s=>s.p)),ys:unicos(t.h.map(s=>s.p))}))
+    .filter(t=>t.xs.length>1&&t.ys.length>1&&(t.xs.length>2||t.ys.length>2));
+}
+
+// ¿el segmento [a,b] en la posición p está cubierto por alguna línea?
+const hay=(lineas,p,a,b)=>lineas.some(s=>Math.abs(s.p-p)<3&&s.a<=(a+b)/2&&s.b>=(a+b)/2);
+
+function celdasTabla(t){
+  const {xs}=t,ys=[...t.ys].reverse(),usado=new Set(),out=[];
+  const fondos=t.F||[];
+  const borde=(l,p,a,b)=>hay(l,p,a,b);
+  for(let r=0;r<ys.length-1;r++)for(let c=0;c<xs.length-1;c++){
+    if(usado.has(r+","+c))continue;
+    let c2=c+1,r2=r+1;
+    while(c2<xs.length-1&&!usado.has(r+","+c2)&&!borde(t.v,xs[c2],ys[r+1],ys[r]))c2++;
+    const abierta=()=>{for(let k=c;k<c2;k++)if(borde(t.h,ys[r2],xs[k],xs[k+1])||usado.has(r2+","+k))return false;return true};
+    while(r2<ys.length-1&&abierta())r2++;
+    for(let i=r;i<r2;i++)for(let k=c;k<c2;k++)usado.add(i+","+k);
+    const x0=xs[c],x1=xs[c2],y1=ys[r],y0=ys[r2];
+    out.push({x0,x1,y0,y1,items:[],borde:{
+      top:borde(t.L.H,y1,x0,x1),bottom:borde(t.L.H,y0,x0,x1),
+      left:borde(t.L.V,x0,y0,y1),right:borde(t.L.V,x1,y0,y1)}});
+  }
+  return out;
+}
+
+// Junta trozos de texto en líneas
+function lineasDe(items){
+  const l=[];
+  [...items].sort((a,b)=>b.y-a.y||a.x-b.x).forEach(i=>{
+    const u=l[l.length-1];
+    if(u&&Math.abs(u.y-i.y)<i.h*.5)u.c.push(i);else l.push({y:i.y,h:i.h,c:[i]});
+  });
+  return l.map(u=>{
     const r=[];
-    l.c.sort((a,b)=>a.x-b.x).forEach(i=>{
+    u.c.sort((a,b)=>a.x-b.x).forEach(i=>{
       const p=r[r.length-1],g=p?i.x-p.f:0;
-      if(p&&g<i.h*.8){p.s+=(g>i.h*.15?" ":"")+i.s;p.f=i.x+i.w}
-      else r.push({s:i.s,x:i.x,f:i.x+i.w});
+      if(p&&g<i.h*.8){p.s+=(g>i.h*.15&&!/\s$/.test(p.s)?" ":"")+i.s;p.f=i.x+i.w;p.items.push(i)}
+      else r.push({s:i.s,x:i.x,f:i.x+i.w,items:[i]});
     });
-    return r;
-  });
-  const cols=[];
-  celdas.filter(r=>r.length>1).flat().sort((a,b)=>a.x-b.x).forEach(c=>{
-    const u=cols[cols.length-1];
-    if(u&&c.x<=u.f)u.f=Math.max(u.f,c.f);else cols.push({x:c.x,f:c.f});
-  });
-  if(!cols.length)cols.push({x:0,f:0});
-  return celdas.map(r=>{
-    const fila=Array(cols.length).fill("");
-    r.forEach(c=>{
-      let mejor=0,v=-Infinity;
-      cols.forEach((k,j)=>{const s=Math.min(c.f,k.f)-Math.max(c.x,k.x);if(s>v){v=s;mejor=j}});
-      fila[mejor]+=(fila[mejor]?" ":"")+c.s.trim();
-    });
-    return fila;
+    return {y:u.y,h:u.h,r};
   });
 }
 
-function valor(t){
-  const m=$("n").value;
-  if(m==="no")return t;
+const estilo=items=>({
+  bold:items.filter(i=>i.b).length>items.length/2,
+  italic:items.filter(i=>i.i).length>items.length/2,
+  size:Math.round(Math.max(...items.map(i=>i.h))*2)/2
+});
+
+function pagina(items,g,ancho){
+  const tablas=rejillas(g);
+  tablas.forEach(t=>{t.L=g;});
+  const celdas=tablas.flatMap(celdasTabla);
+  const libres=[];
+  items.forEach(i=>{
+    const cx=i.x+i.w/2,cy=i.y+i.h*.3;
+    const c=celdas.find(c=>cx>=c.x0&&cx<=c.x1&&cy>=c.y0&&cy<=c.y1);
+    if(c)c.items.push(i);else libres.push(i);
+  });
+  const sueltas=lineasDe(libres);
+
+  // columnas: bordes de las tablas + alineación del texto sin bordes
+  const bloques=[];
+  sueltas.filter(l=>l.r.length>1).flatMap(l=>l.r).sort((a,b)=>a.x-b.x).forEach(c=>{
+    const u=bloques[bloques.length-1];
+    if(u&&c.x<=u.f)u.f=Math.max(u.f,c.f);else bloques.push({x:c.x,f:c.f});
+  });
+  let xs=tablas.flatMap(t=>t.xs);
+  const izq=xs.length?Math.min(...xs):Infinity,der=xs.length?Math.max(...xs):-Infinity;
+  bloques.forEach(b=>{if(b.x<izq-5||b.x>der)xs.push(b.x-2)});
+  if(!xs.length)xs.push(items.length?Math.min(...items.map(i=>i.x))-2:0);
+  xs.push(Math.max(...xs,...items.map(i=>i.x+i.w))+2);
+  xs=unicos(xs);
+  if(xs.length<2)xs.push(xs[0]+ancho/2);
+
+  // filas: bordes de las tablas + líneas de texto sueltas
+  const marcas=tablas.flatMap(t=>t.ys.slice(0,-1).map((y,k)=>({top:t.ys[k+1],bot:y}))).sort((a,b)=>b.top-a.top);
+  const filas=[];
+  marcas.forEach(m=>{if(!filas.some(f=>Math.abs(f.top-m.top)<2.5))filas.push(m)});
+  sueltas.forEach(l=>{
+    if(!filas.some(f=>l.y<f.top&&l.y>f.bot-1))filas.push({top:l.y+l.h,bot:l.y-l.h*.3,l});
+    else filas.find(f=>l.y<f.top&&l.y>f.bot-1).l??=l;
+  });
+  filas.sort((a,b)=>b.top-a.top);
+
+  const col=x=>{let k=0;while(k<xs.length-2&&x>=xs[k+1]-2)k++;return k};
+  const cerca=y=>{let m=0;filas.forEach((f,k)=>{if(Math.abs(f.top-y)<Math.abs(filas[m].top-y))m=k});return m};
+  const out=[],ocup=new Set();
+  const poner=c=>{
+    for(let i=c.r;i<c.r+c.rs;i++)for(let k=c.c;k<c.c+c.cs;k++)if(ocup.has(i+","+k))return false;
+    for(let i=c.r;i<c.r+c.rs;i++)for(let k=c.c;k<c.c+c.cs;k++)ocup.add(i+","+k);
+    out.push(c);return true;
+  };
+  celdas.forEach(c=>{
+    const r=cerca(c.y1),k=col(c.x0);
+    let r2=r+1;while(r2<filas.length&&filas[r2].top>c.y0+2.5)r2++;
+    let k2=k+1;while(k2<xs.length-1&&xs[k2]<c.x1-2.5)k2++;
+    const ls=lineasDe(c.items);
+    const texto=ls.map(l=>l.r.map(s=>s.s.trim()).join(" ")).join("\n");
+    let align="left";
+    if(c.items.length){
+      const a=Math.min(...c.items.map(i=>i.x))-c.x0,b=c.x1-Math.max(...c.items.map(i=>i.x+i.w));
+      if(Math.abs(a-b)<4&&a>6)align="center";else if(b<a&&b<10)align="right";
+    }
+    const f=g.F.filter(f=>(c.x0+c.x1)/2>f.x0&&(c.x0+c.x1)/2<f.x1&&(c.y0+c.y1)/2>f.y0&&(c.y0+c.y1)/2<f.y1).pop();
+    poner({r,c:k,rs:r2-r,cs:k2-k,texto,align,fill:f?.c,borde:c.borde,...(c.items.length?estilo(c.items):{})});
+  });
+  sueltas.forEach(l=>{
+    const r=filas.findIndex(f=>l.y<f.top&&l.y>f.bot-1);
+    l.r.forEach(s=>{
+      const c={r,c:col(s.x),rs:1,cs:1,texto:s.s.trim(),align:"left",...estilo(s.items)};
+      if(!poner(c)){const o=out.find(o=>r>=o.r&&r<o.r+o.rs&&c.c>=o.c&&c.c<o.c+o.cs);if(o)o.texto+=(o.texto?" ":"")+c.texto}
+    });
+  });
+  return {
+    anchos:xs.slice(1).map((x,k)=>x-xs[k]),
+    altos:filas.map((f,k)=>Math.max(12,filas[k+1]&&!f.l?f.top-filas[k+1].top:f.top-f.bot)),
+    celdas:out,tablas:tablas.length
+  };
+}
+
+async function leerPagina(page,OPS){
+  const ol=await page.getOperatorList();
+  const tc=await page.getTextContent();
+  const fuente={};
+  const items=tc.items.filter(i=>i.str.trim()).map(i=>{
+    if(!(i.fontName in fuente)){
+      let n="";try{n=page.commonObjs.get(i.fontName)?.name||""}catch(e){}
+      fuente[i.fontName]={b:/bold|black|heavy|semibold/i.test(n),i:/italic|oblique/i.test(n)};
+    }
+    return {s:i.str,x:i.transform[4],y:i.transform[5],w:i.width,h:i.height||10,...fuente[i.fontName]};
+  });
+  const v=page.view;
+  return pagina(items,graficos(ol,OPS),v[2]-v[0]);
+}
+
+// ---- Excel ----
+function numero(t,m){
+  if(m==="no")return null;
   const [mil,dec]=m==="co"?["\\.",","]:[",","\\."];
-  const s=t.replace(/[$\s]/g,"");
-  if(!new RegExp(`^-?(\\d{1,3}(${mil}\\d{3})+|\\d+)(${dec}\\d+)?$`).test(s))return t;
-  if(/^-?0\d/.test(s)||s.replace(/\D/g,"").length>15)return t;
-  return Number(s.split(m==="co"?".":",").join("").replace(",","."));
+  const pct=/%\s*$/.test(t),peso=t.includes("$");
+  const s=t.replace(/[$\s%]/g,"");
+  const r=s.match(new RegExp(`^-?(\\d{1,3}(${mil}\\d{3})+|\\d+)(${dec}(\\d+))?$`));
+  if(!r||/^-?0\d/.test(s)||s.replace(/\D/g,"").length>15)return null;
+  const n=Number(s.split(m==="co"?".":",").join("").replace(",","."));
+  const d=r[4]?"."+"0".repeat(r[4].length):"",miles=r[2]?"#,##0":"0";
+  return {v:pct?n/100:n,f:(peso?'"$" ':"")+miles+d+(pct?"%":"")};
+}
+
+const argb=c=>"FF"+c.map(x=>Math.round(x).toString(16).padStart(2,"0")).join("").toUpperCase();
+const oscuro=c=>c&&c[0]*.299+c[1]*.587+c[2]*.114<128;
+
+function libro(ExcelJS,hojas,modo){
+  const wb=new ExcelJS.Workbook();
+  hojas.forEach((h,n)=>{
+    const ws=wb.addWorksheet("Página "+(n+1),{pageSetup:{fitToPage:true,fitToWidth:1,fitToHeight:0,orientation:h.anchos.reduce((a,b)=>a+b,0)>600?"landscape":"portrait"}});
+    h.anchos.forEach((w,k)=>ws.getColumn(k+1).width=Math.max(2,Math.min(100,w*1.333/7)));
+    h.altos.forEach((a,k)=>ws.getRow(k+1).height=a);
+    h.celdas.forEach(c=>{
+      const x=ws.getCell(c.r+1,c.c+1),num=numero(c.texto,modo);
+      x.value=num?num.v:(c.texto||null);
+      if(num)x.numFmt=num.f;
+      x.font={name:"Calibri",size:c.size||10,bold:!!c.bold,italic:!!c.italic,color:{argb:oscuro(c.fill)?"FFFFFFFF":"FF000000"}};
+      x.alignment={horizontal:c.align,vertical:"middle",wrapText:c.texto.includes("\n")||c.rs>1||!!c.borde};
+      if(c.fill)x.fill={type:"pattern",pattern:"solid",fgColor:{argb:argb(c.fill)}};
+      const b={};for(const k in c.borde||{})if(c.borde[k])b[k]={style:"thin"};
+      for(let i=0;i<c.rs;i++)for(let k=0;k<c.cs;k++){
+        const y=ws.getCell(c.r+1+i,c.c+1+k);
+        y.border={top:i?undefined:b.top,bottom:i===c.rs-1?b.bottom:undefined,left:k?undefined:b.left,right:k===c.cs-1?b.right:undefined};
+      }
+      if(c.rs>1||c.cs>1)ws.mergeCells(c.r+1,c.c+1,c.r+c.rs,c.c+c.cs);
+    });
+  });
+  return wb;
 }
 
 function vista(){
-  const t=document.createElement("table");
-  (hojas[0]||[]).slice(0,30).forEach(f=>{
+  const h=hojas[0],t=document.createElement("table");
+  if(!h)return;
+  const tapadas=new Set(),mapa={};
+  h.celdas.forEach(c=>{
+    mapa[c.r+","+c.c]=c;
+    for(let i=0;i<c.rs;i++)for(let k=0;k<c.cs;k++)if(i||k)tapadas.add((c.r+i)+","+(c.c+k));
+  });
+  h.altos.slice(0,60).forEach((_,r)=>{
     const tr=t.insertRow();
-    f.forEach(c=>tr.insertCell().textContent=c);
+    h.anchos.forEach((w,k)=>{
+      if(tapadas.has(r+","+k))return;
+      const td=tr.insertCell(),c=mapa[r+","+k];
+      td.style.minWidth=Math.round(w)+"px";
+      if(!c)return;
+      td.textContent=c.texto;td.rowSpan=c.rs;td.colSpan=c.cs;
+      Object.assign(td.style,{textAlign:c.align,fontWeight:c.bold?"700":"400",fontStyle:c.italic?"italic":"normal",whiteSpace:"pre"});
+      if(c.fill){td.style.background=`rgb(${c.fill})`;td.style.color=oscuro(c.fill)?"#fff":"#000"}
+      for(const [k,v] of Object.entries(c.borde||{}))if(v)td.style["border-"+k]="1px solid currentColor";
+    });
   });
   $("vista").replaceChildren(t);
 }
@@ -110,12 +332,12 @@ $("f").onchange=async e=>{
     for(let p=1;p<=pdf.numPages;p++){
       if(yo!==turno)return;
       $("estado").textContent=`Leyendo página ${p} de ${pdf.numPages}…`;
-      res.push(filas((await (await pdf.getPage(p)).getTextContent()).items));
+      res.push(await leerPagina(await pdf.getPage(p),pdfjsLib.OPS));
     }
     if(yo!==turno)return;
-    if(!res.some(h=>h.length)){$("estado").textContent="Este PDF no tiene texto. Parece escaneado y necesita OCR.";return}
+    if(!res.some(h=>h.celdas.some(c=>c.texto))){$("estado").textContent="Este PDF no tiene texto. Parece escaneado y necesita OCR.";return}
     hojas=res;vista();$("d").disabled=false;
-    $("estado").textContent=`Listo: ${res.length} página(s). Vista previa de las primeras filas de la página 1.`;
+    $("estado").textContent=`Listo: ${res.length} página(s), ${res.reduce((s,h)=>s+h.tablas,0)} tabla(s) con bordes. Vista previa de la página 1.`;
   }catch(err){
     if(yo===turno)$("estado").textContent=err.name==="PasswordException"?"El PDF tiene contraseña. Quítala y vuelve a cargarlo.":"No se pudo leer el archivo. Verifica que sea un PDF válido.";
   }
@@ -123,12 +345,15 @@ $("f").onchange=async e=>{
 
 $("d").onclick=async()=>{
   try{
-    const wb=XLSX.utils.book_new();
-    hojas.forEach((h,i)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(h.map(f=>f.map(valor))),"Página "+(i+1)));
+    const data=await libro(ExcelJS,hojas,$("n").value).xlsx.writeBuffer();
+    const blob=new Blob([data],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
     const d=await dl,filename=nombre+".xlsx";
-    if(d===undefined)return XLSX.writeFile(wb,filename);
+    if(d===undefined){
+      const l=document.createElement("a");l.href=URL.createObjectURL(blob);l.download=filename;l.click();
+      setTimeout(()=>URL.revokeObjectURL(l.href),10000);return;
+    }
     if(!d){$("estado").textContent="La descarga no está disponible en esta vista.";return}
-    await d.save({filename,data:new Blob([XLSX.write(wb,{type:"array",bookType:"xlsx"})])});
+    await d.save({filename,data:blob});
     $("estado").textContent="Excel guardado.";
   }catch(e){$("estado").textContent="No se guardó el archivo. Inténtalo de nuevo."}
 };
